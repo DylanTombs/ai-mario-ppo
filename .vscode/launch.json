@@ -1,0 +1,40 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Mario AI (pick level)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/play.py",
+      "args": [
+        "--level",
+        "${input:marioLevel}"
+      ],
+      "cwd": "${workspaceFolder}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Mario AI: record level",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/play.py",
+      "args": [
+        "--level",
+        "${input:marioLevel}",
+        "--record"
+      ],
+      "cwd": "${workspaceFolder}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "console": "integratedTerminal"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "marioLevel",
+      "type": "promptString",
+      "description": "Level (e.g. 1-1)",
+      "default": "1-1"
+    }
+  ]
+}
