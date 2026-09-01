@@ -16,3 +16,21 @@
   ```
   `--seed 5` gives a different set of attempts. It plays every attempt first (about 2 s each), then the window opens.
 - **Levels it clears:** 1-1, 1-2, 1-4, 2-2, 2-3, 2-4, 3-2, 3-3, 3-4, 4-1, 4-2, 4-3, 4-4, 5-2, 5-3, 5-4, 6-1, 6-2, 6-3, 6-4, 7-4, 8-2. It dies on 1-3, 2-1, 3-1, 5-1, 7-1, 7-2, 7-3, 8-1, 8-3 (no model for 8-4). A death is useful footage too.
+
+## Setup (once)
+
+```bash
+./setup.sh
+```
+
+Needs [uv](https://docs.astral.sh/uv/). This makes a Python 3.13 env and downloads the trained models into `models/`.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+## Credits
+
+The trained PPO agents come from [vietnh1009/Super-mario-bros-PPO-pytorch](https://github.com/vietnh1009/Super-mario-bros-PPO-pytorch) (MIT licence, copied into `models/` by `setup.sh`). Playback, recording and the ghost race are this repo.
