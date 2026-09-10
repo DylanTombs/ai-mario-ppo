@@ -24,6 +24,10 @@ class LevelRunner:
     def __init__(self, world, stage):
         env = gym_super_mario_bros.make(f"SuperMarioBros-{world}-{stage}-v0")
         self.env = JoypadSpace(env, ACTIONS)
+        self.reset()
+
+    def reset(self):
+        """Start the level again (keeps the same emulator, which is much faster than a new one)."""
         first, _ = self.env.reset()
         self.stack = np.concatenate([process(first)] * SKIP, 0).astype(np.float32)
         self.done = False
@@ -36,23 +40,26 @@ class LevelRunner:
     def step(self, action, on_frame=None):
         """Hold the action for SKIP frames. Returns (raw RGB frames shown, last info).
 
+        info["reward"] is the game's reward summed over those frames.
+
         on_frame(frame, ram), if given, is called after every NES frame with the game memory.
         """
         frames, late = [], []
-        info = {}
+        info, total = {}, 0.0
         for i in range(SKIP):
-            frame, _, terminated, truncated, info = self.env.step(action)
+            frame, reward, terminated, truncated, info = self.env.step(action)
+            total += reward
             frames.append(frame.copy())
             if on_frame:
                 on_frame(frames[-1], self.env.unwrapped.ram)
             if terminated or truncated:
                 self.done = True
-                return frames, info
+                return frames, {**info, "reward": total}
             if i >= SKIP / 2:
                 late.append(process(frame))
         newest = np.max(np.concatenate(late, 0), 0).astype(np.float32)
         self.stack = np.concatenate([self.stack[1:], newest[None]], 0)
-        return frames, info
+        return frames, {**info, "reward": total}
 
     def close(self):
         self.env.close()
