@@ -5,3 +5,5 @@ __pycache__/
 models/
 recordings/
 *.mp4
+checkpoints/
+runs/
