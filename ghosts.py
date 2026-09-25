@@ -32,6 +32,7 @@ class Attempt:
     actions: tuple
     samples: tuple
     cleared: bool
+    team: str = "pretrained"
 
     @property
     def frames(self):
@@ -110,3 +111,24 @@ def composite_ghosts(frame, leader_sample, ghosts, alpha):
         region = out[y0:y1, x0:x1]
         out[y0:y1, x0:x1] = region * (1 - a) + sprite[..., :3] * a
     return np.round(out).astype(np.uint8)
+
+
+def tint(sprite, colour, strength=0.75):
+    """A new RGBA sprite with its visible pixels pushed towards colour (keeps shading)."""
+    rgb = sprite[..., :3].astype(np.float32)
+    shade = rgb.mean(-1, keepdims=True) / 255.0
+    target = np.array(colour, dtype=np.float32) * (0.5 + shade)
+    mixed = np.clip(rgb * (1 - strength) + target * strength, 0, 255)
+    visible = sprite[..., 3:] > 0
+    out = sprite.copy()
+    out[..., :3] = np.where(visible, mixed, rgb).astype(np.uint8)
+    return out
+
+
+def tally_by_team(attempts):
+    """{team: (cleared, total)} in the order teams first appear."""
+    teams = {}
+    for a in attempts:
+        cleared, total = teams.get(a.team, (0, 0))
+        teams[a.team] = (cleared + a.cleared, total + 1)
+    return teams

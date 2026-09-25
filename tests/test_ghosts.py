@@ -13,6 +13,8 @@ from ghosts import (
     extract_sample,
     pick_leader,
     tally,
+    tally_by_team,
+    tint,
 )
 
 SKY = (104, 136, 252)
@@ -111,3 +113,28 @@ def test_composite_blends_with_alpha(alpha):
     out = composite_ghosts(sky_frame(), leader, [sample(level_x=950)], alpha=alpha)
     expected = np.round(np.array(SKY) * (1 - alpha) + np.array(RED) * alpha)
     assert np.allclose(out[170, 55], expected, atol=1)
+
+
+def test_tint_recolours_only_mario_pixels_and_keeps_alpha():
+    sprite = np.zeros((SPRITE_H, SPRITE_W, 4), dtype=np.uint8)
+    sprite[3, 4] = (*RED, 255)
+    out = tint(sprite, (0, 200, 255))
+    assert out is not sprite
+    assert tuple(out[3, 4, :3]) != RED and out[3, 4, 3] == 255
+    assert out[3, 4, 2] > out[3, 4, 0]  # bluish now
+    assert out[0, 0, 3] == 0
+    assert tuple(sprite[3, 4, :3]) == RED  # original untouched
+
+
+def test_tally_by_team_counts_clears_per_team():
+    s = sample(10)
+    attempts = [
+        Attempt(seed=0, actions=(), samples=(s,), cleared=True, team="pretrained"),
+        Attempt(seed=1, actions=(), samples=(s,), cleared=False, team="pretrained"),
+        Attempt(seed=2, actions=(), samples=(s,), cleared=True, team="yours"),
+    ]
+    assert tally_by_team(attempts) == {"pretrained": (1, 2), "yours": (1, 1)}
+
+
+def test_attempt_team_defaults_to_pretrained():
+    assert Attempt(seed=0, actions=(), samples=(), cleared=False).team == "pretrained"
