@@ -5,6 +5,7 @@ die in different places. Ghosts fade out where they die, leaving a red X.
 
 Run:   uv run python ghost_race.py --level 1-1            (window + recordings/mario_1-1_ghosts.mp4)
 More:  uv run python ghost_race.py --level 1-1 --runs 50 --temperature 0.7
+Duel:  uv run python ghost_race.py --level 1-3 --challenger checkpoints/1-3.pt   (yours are cyan)
 Fast:  add --no-window to just save the file
 """
 import argparse
@@ -16,8 +17,11 @@ import cv2
 import numpy as np
 import torch
 
-from ghosts import SPRITE_H, SPRITE_W, Attempt, camera_left, composite_ghosts, extract_sample, pick_leader, tally
-from play import DEFAULT_SCALE, NES_FPS, QUIT_KEY, RECORDINGS_DIR, load_model, parse_level
+from dataclasses import replace
+
+from ghosts import (SPRITE_H, SPRITE_W, Attempt, camera_left, composite_ghosts, extract_sample, pick_leader, tally,
+                    tally_by_team, tint)
+from play import DEFAULT_SCALE, NES_FPS, QUIT_KEY, RECORDINGS_DIR, load_model, load_weights, parse_level
 from recorder import NES_H, NES_W, Recorder
 from runner import LevelRunner
 
@@ -30,9 +34,11 @@ BAR_H = 28                 # NES pixels of caption bar under the game
 TEXT_MAX = 0.4             # caption font size per unit of scale; shrinks to fit the width
 HOLD_SECONDS = 2
 WHITE, GREEN, RED, GREY, DARK = (255, 255, 255), (90, 220, 90), (240, 60, 60), (170, 170, 170), (40, 0, 0)
+CYAN = (60, 200, 255)
+TEAM_COLOURS = {"pretrained": WHITE, "yours": CYAN}
 
 
-def play_attempt(model, world, stage, seed, temperature):
+def play_attempt(model, world, stage, seed, temperature, team="pretrained"):
     """Play the level once with seeded random moves, noting Mario's position every frame."""
     gen = torch.Generator().manual_seed(seed)
     runner = LevelRunner(world, stage)
@@ -53,16 +59,19 @@ def play_attempt(model, world, stage, seed, temperature):
                     break
     finally:
         runner.close()
-    return Attempt(seed=seed, actions=tuple(actions), samples=tuple(samples), cleared=bool(info.get("flag_get")))
+    if team != "pretrained":
+        samples = [replace(s, sprite=tint(s.sprite, TEAM_COLOURS[team])) for s in samples]
+    return Attempt(seed=seed, actions=tuple(actions), samples=tuple(samples), cleared=bool(info.get("flag_get")),
+                   team=team)
 
 
-def play_attempts(world, stage, runs, temperature, first_seed):
-    model = load_model(world, stage)
+def play_attempts(world, stage, runs, temperature, first_seed, model=None, team="pretrained"):
+    model = model or load_model(world, stage)
     attempts = []
     for i, seed in enumerate(range(first_seed, first_seed + runs), 1):
-        a = play_attempt(model, world, stage, seed, temperature)
+        a = play_attempt(model, world, stage, seed, temperature, team)
         result = "cleared" if a.cleared else f"died at x={a.samples[-1].level_x}"
-        print(f"attempt {i}/{runs}: {result} ({a.frames} frames)", flush=True)
+        print(f"{team} attempt {i}/{runs}: {result} ({a.frames} frames)", flush=True)
         attempts.append(a)
     return attempts
 
@@ -117,14 +126,30 @@ def render(frame, t, leader, attempts, scale):
     mixed = composite_ghosts(frame, leader.samples[t], ghosts, GHOST_ALPHA)
     big = cv2.resize(mixed, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
     big = draw_deaths(big, leader.samples[t], [a for a in others if not a.cleared and t >= a.frames], scale)
+    teams = sorted({a.team for a in attempts})
+    if len(teams) > 1:
+        return caption(big, team_parts(attempts, t), scale)
     n = tally(attempts, t)
     return caption(big, [(f"{len(attempts)} AIs", WHITE), (f"playing {n['alive']}", GREY),
                          (f"cleared {n['cleared']}", GREEN), (f"died {n['dead']}", RED)], scale)
 
 
+def team_parts(attempts, t):
+    """Caption parts for a head-to-head: each team's clears so far, in its ghost colour."""
+    parts = []
+    for team in TEAM_COLOURS:
+        members = [a for a in attempts if a.team == team]
+        n = tally(members, t)
+        parts.append((f"{team}: cleared {n['cleared']} died {n['dead']}", TEAM_COLOURS[team]))
+    return parts
+
+
 def final_card(last_img, attempts, scale):
-    cleared = sum(a.cleared for a in attempts)
     game = last_img[: NES_H * scale]
+    teams = tally_by_team(attempts)
+    if len(teams) > 1:
+        return caption(game, [(f"{team} {c}/{n} cleared", TEAM_COLOURS[team]) for team, (c, n) in teams.items()], scale)
+    cleared = sum(a.cleared for a in attempts)
     return caption(game, [(f"{cleared}/{len(attempts)} AIs cleared the level", GREEN if cleared else RED)], scale)
 
 
@@ -170,6 +195,8 @@ def main():
     p.add_argument("--scale", type=int, default=DEFAULT_SCALE, help="video size: 256x268 times this")
     p.add_argument("--no-window", action="store_true", help="don't show it, just save the file")
     p.add_argument("--out", help="file name in recordings/ (default: mario_<level>_ghosts.mp4)")
+    p.add_argument("--challenger", help="race your checkpoint (e.g. checkpoints/1-3.pt) against the pretrained agent; "
+                                        "its ghosts are cyan")
     args = p.parse_args()
     if args.runs < 1:
         sys.exit("--runs must be at least 1.")
@@ -177,7 +204,14 @@ def main():
         sys.exit("--temperature can't be negative.")
     world, stage = args.level
     attempts = play_attempts(world, stage, args.runs, args.temperature, args.seed)
-    out = RECORDINGS_DIR / (Path(args.out).name if args.out else f"mario_{world}-{stage}_ghosts.mp4")
+    suffix = "ghosts"
+    if args.challenger:
+        challenger = load_weights(args.challenger)
+        attempts += play_attempts(world, stage, args.runs, args.temperature, args.seed, challenger, "yours")
+        suffix = "vs"
+        for team, (c, n) in tally_by_team(attempts).items():
+            print(f"{team}: {c}/{n} cleared")
+    out = RECORDINGS_DIR / (Path(args.out).name if args.out else f"mario_{world}-{stage}_{suffix}.mp4")
     if out.suffix != ".mp4":
         out = out.with_suffix(".mp4")
     try:

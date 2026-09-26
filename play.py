@@ -2,6 +2,7 @@
 
 Run:     uv run python play.py --level 1-1
 Several: uv run python play.py --level 1-1 1-2 4-1
+Yours:   uv run python play.py --level 1-3 --model checkpoints/1-3.pt
 Record:  uv run python play.py --level 1-1 --record   (saves recordings/mario_1-1.mp4)
 No window, just the file: add --no-window
 
@@ -45,8 +46,17 @@ def load_model(world, stage):
     if not path.exists():
         sys.exit(f"No trained model for {world}-{stage} at {path}.\nRun ../setup.sh, or pick another level "
                  f"(the repo has none for 8-4).")
+    return load_weights(path)
+
+
+def load_weights(path):
+    """A PPO net from either a pretrained weights file or one of train.py's checkpoints."""
+    path = Path(path)
+    if not path.exists():
+        sys.exit(f"No model file at {path}.")
+    state = torch.load(path, map_location="cpu", weights_only=True)
     model = PPO(STACK, len(ACTIONS))
-    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    model.load_state_dict(state["model"] if "model" in state else state)
     return model.eval()
 
 
@@ -58,9 +68,9 @@ def show(frame_rgb, scale, next_tick):
     return (cv2.waitKey(wait_ms) & 0xFF) != QUIT_KEY
 
 
-def play_level(world, stage, scale, window, recorder):
+def play_level(world, stage, scale, window, recorder, model_path=None):
     """Play one level to the flag or a death. Returns 'clear', 'died' or 'quit'."""
-    model = load_model(world, stage)
+    model = load_weights(model_path) if model_path else load_model(world, stage)
     runner = LevelRunner(world, stage)
     tick = 1 / NES_FPS
     next_tick = time.monotonic()
@@ -90,6 +100,7 @@ def main():
     p.add_argument("--scale", type=int, default=DEFAULT_SCALE, help="window and video size: 256x240 times this")
     p.add_argument("--record", action="store_true", help="save an mp4 per level into recordings/")
     p.add_argument("--no-window", action="store_true", help="don't show it, just record (implies --record)")
+    p.add_argument("--model", help="play your own checkpoint (e.g. checkpoints/1-3.pt) instead of the pretrained one")
     args = p.parse_args()
     record = args.record or args.no_window
     if args.no_window and not args.record:
@@ -98,16 +109,16 @@ def main():
         cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
     try:
         for world, stage in args.level:
-            run_one(world, stage, args.scale, not args.no_window, record)
+            run_one(world, stage, args.scale, not args.no_window, record, args.model)
     finally:
         cv2.destroyAllWindows()
 
 
-def run_one(world, stage, scale, window, record):
+def run_one(world, stage, scale, window, record, model_path=None):
     out = RECORDINGS_DIR / f"mario_{world}-{stage}.mp4" if record else None
     recorder = Recorder(out, scale, NES_FPS) if out else None
     try:
-        outcome = play_level(world, stage, scale, window, recorder)
+        outcome = play_level(world, stage, scale, window, recorder, model_path)
     finally:
         if recorder:
             recorder.close()
